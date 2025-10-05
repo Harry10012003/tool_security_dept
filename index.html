@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quản lý Cân Phế Liệu</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        /* CSS styles remain the same for animations and number input */
+        .animate-fade-in-down{animation:fadeInDown 1s ease-out}.animate-fade-in-up{animation:fadeInUp 1s ease-out}.animate-pulse-slow{animation:pulse 3s cubic-bezier(.4,0,.6,1) infinite}input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}input[type=number]{-moz-appearance:textfield}@keyframes fadeInDown{from{opacity:0;transform:translate3d(0,-20px,0)}to{opacity:1;transform:translate3d(0,0,0)}}@keyframes fadeInUp{from{opacity:0;transform:translate3d(0,20px,0)}to{opacity:1;transform:translate3d(0,0,0)}}@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+    </style>
+    <script type="module">
+        // Firebase Imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, doc, getDocs, limit, deleteDoc, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // --- START CONFIG ---
+        // Cấu hình Firebase của bạn đã được cập nhật và sửa lỗi
+        const firebaseConfig = {
+          apiKey: "AIzaSyCKp216ME3nMiQForCNJBce2jJYcWNHqKc",
+          authDomain: "qlpl-62308.firebaseapp.com",
+          projectId: "qlpl-62308",
+          storageBucket: "qlpl-62308.appspot.com", 
+          messagingSenderId: "1023424863951",
+          appId: "1:1023424863951:web:77e1e911fc52484b43a1ba",
+          measurementId: "G-16RC24H3R9"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        // --- END CONFIG ---
+
+        // --- GLOBAL STATE ---
+        let trashCollectionRef = collection(db, `scraps`);
+        let shiftReportsCollectionRef = collection(db, `shift_reports`);
+        const ADMIN_PASSWORD = 'admin2025'; // Mật khẩu để xem và xóa báo cáo
+        let isAdminMode = false;
+        let isEndingShift = false;
+
+        // --- APP LOGIC ---
+        const scrapCodeMap=new Map([['SCR 31','Thùng Carton'],['SCR 33','Túi Poly rách'],['SCR 22','Sắt phế'],['SCR 34','Nhựa phế liệu (Sọt nhựa + rổ nhựa + pallet nhựa hư)'],['SCR 05','Vải trên A4 < 1yard'],['SCR 06','Lõi chỉ'],['SCR 07','Chỉ dưới 50%'],['SCR 08','Chỉ trên 50%'],['SCR 32','Giấy vụn & lõi giấy'],['SCR 43','Giấy vụn (giấy lót sơ đồ+ giấy lót bàn cắt)'],['SCR 30','Vải vụn < A4'],['SCR44','Xô nhựa'],['SCR45','Dầu ăn cặn thải từ canteen'],['SCR46','Nguyên phụ liệu hủy từ MU'],['SCR46/ Hải Quan','Nguyên phụ liệu hủy từ MU'],['SCR30/ Hải Quan','Vải vụn < A4'],['SCR31/ Hải Quan','Thùng Carton'],['SCR32/ Hải Quan','Giấy vụn & lõi giấy'],['SCR33/ Hải Quan','Túi Poly rách'],['SCR34/ Hải Quan','Nhựa phế liệu (Sọt nhựa + rổ nhựa + pallet nhựa hư)'],['SCR43/ Hải Quan','Giấy vụn (giấy lót sơ đồ+ giấy lót bàn cắt)'],['SCR44/ Hải Quan','Xô nhựa'],['SCR22/ Hải Quan','Sắt phế'],['SCR05/ Hải Quan','Vải trên A4 < 1yard'],['SCR47/ Hải Quan','Vải vụn Muji'],['SCR48/ Hải Quan','Vải vụn chuyên may']]);
+        
+        // --- INITIALIZATION WRAPPER ---
+        document.addEventListener('DOMContentLoaded', () => {
+            // --- UI ELEMENTS ---
+            const allViews = document.querySelectorAll('.view');
+            const scrapTableBody=document.getElementById('scrap-table-body');
+            const scrapForm=document.getElementById('scrap-form');
+            const scrapCodeSelect=document.getElementById('scrap-code-select');
+            const securityStaffInput=document.getElementById('security-staff-name');
+            const hskpStaffInput=document.getElementById('hskp-staff-name');
+            const collectorInput=document.getElementById('collector-name');
+            const weightInput=document.getElementById('weight');
+            const endShiftBtn=document.getElementById('end-shift-btn');
+            const video=document.getElementById('video');
+            const canvas=document.getElementById('canvas');
+            const photoDataInput=document.getElementById('photo-data');
+            const captureBtn=document.getElementById('capture-btn');
+            const reportsTableBody=document.getElementById('reports-table-body');
+            const reportsListSection=document.getElementById('reports-list-section');
+            const detailedReportSection=document.getElementById('detailed-report-section');
+            const detailedReportContent=document.getElementById('detailed-report-content');
+            const detailedReportBackBtn=document.getElementById('detailed-report-back-btn');
+            const exportPdfBtn=document.getElementById('export-pdf-btn');
+            const filterForm=document.getElementById('filter-form');
+            const filterSecurityStaff=document.getElementById('filter-security-staff');
+            const filterScrapCode=document.getElementById('filter-scrap-code');
+            const filterStartDate=document.getElementById('filter-start-date');
+            const filterEndDate=document.getElementById('filter-end-date');
+            const homeView = document.getElementById('home-view-main');
+            const reportsView = document.getElementById('reports-view-main');
+            const viewReportsBtn = document.getElementById('view-reports-btn');
+            const backToHomeBtn = document.getElementById('back-to-home-btn');
+            let currentShiftDataForExport = null;
+
+            // --- FUNCTIONS ---
+            const showView = (viewId) => {
+                allViews.forEach(v => v.classList.add('hidden'));
+                document.getElementById(viewId).classList.remove('hidden');
+            };
+
+            const populateScrapDropdowns=()=>{scrapCodeMap.forEach((type,code)=>{const option=document.createElement('option');option.value=code;option.textContent=`${code} - ${type}`;scrapCodeSelect.appendChild(option);const filterOption=document.createElement('option');filterOption.value=code;filterOption.textContent=`${code} - ${type}`;filterScrapCode.appendChild(filterOption)})};
+            
+            const startWebcam = async () => {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                    video.srcObject = stream;
+                } catch (err) {
+                    console.warn("Không tìm thấy camera sau, thử camera trước.", err);
+                    try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                        video.srcObject = stream;
+                    } catch (err2) {
+                        openModal('message', { message: 'Không thể truy cập camera. Vui lòng kiểm tra và cấp quyền truy cập camera trong cài đặt của trình duyệt.' });
+                        console.error("Không thể truy cập cả camera sau và trước: ", err2);
+                    }
+                }
+            };
+            
+            const loadScrapData = () => {
+                const q = query(trashCollectionRef, limit(50));
+                onSnapshot(q, (snapshot) => {
+                    scrapTableBody.innerHTML = '';
+                    const scraps = [];
+                    snapshot.forEach((doc) => {
+                        scraps.push({ id: doc.id, data: doc.data() });
+                    });
+                    scraps.sort((a, b) => b.data.date.seconds - a.data.date.seconds);
+                    const limitedScraps = scraps.slice(0, 20);
+                    limitedScraps.forEach(scrapDoc => {
+                        const row = createTableRow(scrapDoc.id, scrapDoc.data);
+                        scrapTableBody.appendChild(row);
+                    });
+                }, (error) => {
+                    console.error("Snapshot listener error:", error);
+                    openModal('message', { message: "Lỗi khi tải dữ liệu giao dịch. Vui lòng kiểm tra lại Quy tắc Bảo mật trên Firebase."});
+                });
+            };
+
+            const createTableRow=(docId,scrap)=>{const row=document.createElement('tr');row.classList.add('bg-white','border-b','hover:bg-gray-50');
+            row.innerHTML=`<td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${scrapCodeMap.get(scrap.scrapCode)||scrap.type}</td><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${scrap.weight} kg</td><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${scrap.securityStaff||''}</td><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${scrap.hskpStaff||''}</td><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${scrap.collector||''}</td><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${new Date(scrap.date.seconds*1000).toLocaleString('vi-VN')}</td><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><img src="${scrap.photo}" alt="Scrap photo" class="h-20 w-20 object-cover rounded-md shadow-md"></td><td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium"><button data-id="${docId}" class="delete-btn text-red-600 hover:text-red-900">Xóa</button></td>`;
+            const deleteBtn=row.querySelector('.delete-btn');
+            deleteBtn.addEventListener('click',async(e)=>{const id=e.target.dataset.id;await deleteDoc(doc(db,trashCollectionRef.path,id));})
+            return row};
+
+            const deleteShiftReport = async (reportId) => {
+                try {
+                    const transactionsSubcollectionRef = collection(db, shiftReportsCollectionRef.path, reportId, 'transactions');
+                    const querySnapshot = await getDocs(transactionsSubcollectionRef);
+                    
+                    const deletePromises = [];
+                    querySnapshot.forEach((doc) => {
+                        deletePromises.push(deleteDoc(doc.ref));
+                    });
+                    await Promise.all(deletePromises);
+
+                    await deleteDoc(doc(db, shiftReportsCollectionRef.path, reportId));
+                    openModal('message', { message: 'Đã xóa báo cáo thành công.'});
+                    fetchAndRenderShiftReports();
+                } catch (error) {
+                    console.error("Error deleting report: ", error);
+                    openModal('message', { message: 'Có lỗi xảy ra khi xóa báo cáo.'});
+                }
+            };
+
+            const fetchAndRenderShiftReports=async()=>{reportsTableBody.innerHTML='<tr><td colspan="5" class="text-center py-4">Đang tải...</td></tr>';let q=query(shiftReportsCollectionRef);const securityStaffFilter=filterSecurityStaff.value.trim().toLowerCase();const scrapCodeFilter=filterScrapCode.value;const startDateFilter=filterStartDate.value;const endDateFilter=filterEndDate.value;try{const querySnapshot=await getDocs(q);let allReports=[];querySnapshot.forEach(doc=>{allReports.push({id:doc.id,...doc.data()})});let filteredData=allReports.filter(data=>{const reportDate=new Date(data.date.seconds*1000);if(startDateFilter){const startOfDay=new Date(startDateFilter);startOfDay.setHours(0,0,0,0);if(reportDate<startOfDay)return false}
+            if(endDateFilter){const endOfDay=new Date(endDateFilter);endOfDay.setHours(23,59,59,999);if(reportDate>endOfDay)return false}
+            return securityStaffFilter===''||(data.securityStaff&&data.securityStaff.toLowerCase().includes(securityStaffFilter))});if(scrapCodeFilter){const reportsWithScrapCode=[];for(const report of filteredData){const transactionsSubcollectionRef=collection(db,shiftReportsCollectionRef.path,report.id,'transactions');const transactionQuery=query(transactionsSubcollectionRef,where('scrapCode','==',scrapCodeFilter));const transactionSnapshot=await getDocs(transactionQuery);if(!transactionSnapshot.empty){reportsWithScrapCode.push(report)}}
+            filteredData=reportsWithScrapCode}
+            filteredData.sort((a,b)=>b.date.seconds-a.date.seconds);reportsTableBody.innerHTML='';if(filteredData.length===0){reportsTableBody.innerHTML='<tr><td colspan="5" class="text-center py-4">Không tìm thấy báo cáo nào phù hợp.</td></tr>';return}
+            filteredData.forEach(shift=>{
+                const row=document.createElement('tr');
+                row.classList.add('bg-white','border-b','hover:bg-gray-50');
+                row.innerHTML=`
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 cursor-pointer">${new Date(shift.date.seconds*1000).toLocaleString('vi-VN')}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 cursor-pointer">${shift.securityStaff}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 cursor-pointer">${shift.totalWeight} kg</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 cursor-pointer">${shift.transactionCount} lần cân</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        <button data-id="${shift.id}" class="delete-report-btn text-red-600 hover:text-red-900">Xóa</button>
+                    </td>`;
+                
+                row.addEventListener('click',(e) => {
+                    if (!e.target.classList.contains('delete-report-btn')) {
+                        renderDetailedReport(shift);
+                    }
+                });
+
+                const deleteBtn = row.querySelector('.delete-report-btn');
+                deleteBtn.addEventListener('click', (e) => {
+                    e.stopPropagation(); 
+                    const reportId = e.target.dataset.id;
+                    openModal('confirm', {
+                        message: 'Bạn có chắc chắn muốn xóa báo cáo này không? Tất cả giao dịch liên quan cũng sẽ bị xóa vĩnh viễn.',
+                        onConfirm: () => deleteShiftReport(reportId)
+                    });
+                });
+                reportsTableBody.appendChild(row)
+            })}catch(error){console.error("Error fetching filtered reports:",error);openModal('message', { message: "Có lỗi xảy ra khi tải báo cáo."});reportsTableBody.innerHTML='<tr><td colspan="5" class="text-center py-4 text-red-500">Lỗi khi tải dữ liệu.</td></tr>'}};
+
+            const renderDetailedReport=async(shift)=>{
+                currentShiftDataForExport=shift;
+                const transactionsSubcollectionRef=collection(db,shiftReportsCollectionRef.path,shift.id,'transactions');
+                const querySnapshot=await getDocs(transactionsSubcollectionRef);
+                const transactions=querySnapshot.docs.map(doc=>doc.data());let reportText=`<h3 class="text-xl font-bold mb-4">Báo cáo chi tiết ca trực của ${shift.securityStaff}</h3><div class="space-y-4 text-gray-800"><p class="font-semibold">Nhân viên An ninh: <span class="font-normal">${shift.securityStaff}</span></p><p class="font-semibold">Nhân viên HSKP: <span class="font-normal">${shift.hskpStaff}</span></p><p class="font-semibold">Nhân viên thu gom phế liệu: <span class="font-normal">${shift.collector}</span></p><p class="font-semibold">Tổng số phế liệu: <span class="font-normal">${shift.totalWeight} kg</span></p><ul class="list-disc list-inside space-y-2 mt-2">${Object.entries(transactions.reduce((acc,t)=>{acc[t.scrapCode]=(acc[t.scrapCode]||0)+t.weight;return acc},{})).map(([code,totalWeight])=>`<li>${code}: ${totalWeight} kg</li>`).join('')}</ul></div><hr class="my-6"><h4 class="text-lg font-bold mb-2">Chi tiết các lần cân:</h4><div class="space-y-6">${transactions.map((t,index)=>`<div class="bg-gray-100 p-4 rounded-lg shadow-sm"><p class="font-semibold">Lần cân ${index+1}:</p><ul class="list-none space-y-1 mt-2"><li><strong>Mã phế liệu:</strong> ${t.scrapCode}</li><li><strong>Loại phế liệu:</strong> ${scrapCodeMap.get(t.scrapCode)||t.type}</li><li><strong>Số cân:</strong> ${t.weight} kg</li><li><strong>Ngày giờ cân:</strong> ${new Date(t.date.seconds*1000).toLocaleString('vi-VN')}</li><li><strong>Hình ảnh phế liệu:</strong></li><li><img src="${t.photo}" alt="Scrap photo" class="mt-2 rounded-md shadow-md w-full max-w-sm"></li></ul></div>`).join('')}</div>`;
+                detailedReportContent.innerHTML=reportText;
+                reportsListSection.classList.add('hidden');
+                detailedReportSection.classList.remove('hidden')
+            };
+            
+            // --- NEW MODAL LOGIC ---
+            const closeModal = () => {
+                document.getElementById('modal').classList.add('hidden');
+            };
+
+            const openModal = (mode, options = {}) => {
+                const modal = document.getElementById('modal');
+                const modalMessage = document.getElementById('modal-message');
+                const okButton = document.getElementById('close-modal');
+                const confirmButtons = document.getElementById('confirm-buttons');
+                const passwordPrompt = document.getElementById('password-prompt-buttons');
+                const pdfReady = document.getElementById('pdf-ready-buttons');
+
+                okButton.classList.add('hidden');
+                confirmButtons.classList.add('hidden');
+                passwordPrompt.classList.add('hidden');
+                pdfReady.classList.add('hidden');
+
+                switch (mode) {
+                    case 'message':
+                        modalMessage.innerHTML = options.message || '';
+                        okButton.classList.remove('hidden');
+                        break;
+                    case 'confirm':
+                        modalMessage.textContent = options.message || 'Bạn có chắc chắn?';
+                        confirmButtons.classList.remove('hidden');
+                        
+                        const confirmBtn = document.getElementById('modal-confirm-btn');
+                        const cancelBtn = document.getElementById('modal-cancel-btn');
+
+                        const newConfirmBtn = confirmBtn.cloneNode(true);
+                        confirmBtn.parentNode.replaceChild(newConfirmBtn, confirmBtn);
+
+                        newConfirmBtn.addEventListener('click', () => {
+                            if (options.onConfirm) options.onConfirm();
+                            closeModal();
+                        });
+                        cancelBtn.onclick = closeModal;
+                        break;
+                    case 'password':
+                        modalMessage.textContent = 'Vui lòng nhập mật khẩu quản lý để tiếp tục.';
+                        passwordPrompt.classList.remove('hidden');
+                        
+                        const passwordInput = document.getElementById('modal-password-input');
+                        const passwordConfirmBtn = document.getElementById('modal-password-confirm-btn');
+                        const passwordCancelBtn = document.getElementById('modal-password-cancel-btn');
+                        passwordInput.value = '';
+                        passwordInput.focus();
+
+                        const newPasswordConfirmBtn = passwordConfirmBtn.cloneNode(true);
+                        passwordConfirmBtn.parentNode.replaceChild(newPasswordConfirmBtn, passwordConfirmBtn);
+
+                        const passwordConfirmHandler = () => {
+                             if (passwordInput.value === ADMIN_PASSWORD) {
+                                if (options.onConfirm) options.onConfirm();
+                                closeModal();
+                            } else {
+                                closeModal();
+                                setTimeout(() => openModal('message', { message: 'Mật khẩu không chính xác.' }), 200);
+                            }
+                        };
+                        newPasswordConfirmBtn.addEventListener('click', passwordConfirmHandler);
+                        
+                        passwordInput.onkeyup = (event) => {
+                            if (event.key === 'Enter') {
+                                passwordConfirmHandler();
+                            }
+                        };
+
+                        passwordCancelBtn.onclick = closeModal;
+                        break;
+                    case 'pdf':
+                        modalMessage.innerHTML = 'Tệp báo cáo đã sẵn sàng.<br><br>Nhấn nút bên dưới để mở. Sau đó, <b>dùng menu (ba chấm ⋮) của trình duyệt để tìm tùy chọn "Tải về" hoặc "Lưu vào Tệp".</b>';
+                        pdfReady.classList.remove('hidden');
+                        
+                        const openPdfLink = document.getElementById('modal-open-pdf-link');
+                        const pdfCancelBtn = document.getElementById('modal-pdf-cancel-btn');
+                        
+                        openPdfLink.href = options.pdfUrl || '#';
+                        openPdfLink.target = '_blank';
+                        openPdfLink.onclick = closeModal;
+                        pdfCancelBtn.onclick = closeModal;
+                        break;
+                }
+                
+                modal.classList.remove('hidden');
+            };
+            
+            // --- EVENT LISTENERS ---
+            document.getElementById('close-modal').addEventListener('click', closeModal);
+            captureBtn.addEventListener('click',(e)=>{e.preventDefault();const context=canvas.getContext('2d');canvas.width=video.videoWidth;canvas.height=video.videoHeight;context.drawImage(video,0,0,canvas.width,canvas.height);const imageDataUrl=canvas.toDataURL('image/png');photoDataInput.value=imageDataUrl});
+            scrapForm.addEventListener('submit',async(e)=>{e.preventDefault();const scrapCode=scrapCodeSelect.value;const scrapType=scrapCodeMap.get(scrapCode);const weight=parseFloat(weightInput.value);const securityStaff=securityStaffInput.value;const hskpStaff=hskpStaffInput.value;const collector=collectorInput.value;const photoData=photoDataInput.value;if(scrapType&&weight&&securityStaff&&hskpStaff&&collector&&photoData){await addDoc(trashCollectionRef,{scrapCode:scrapCode,type:scrapType,weight:weight,securityStaff:securityStaff,hskpStaff:hskpStaff,collector:collector,photo:photoData,date:new Date()});scrapCodeSelect.value='';weightInput.value='';photoDataInput.value='';canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height)}else{openModal('message', {message: 'Vui lòng điền đầy đủ thông tin và đảm bảo mã phế liệu hợp lệ.'})}});
+            
+            endShiftBtn.addEventListener('click', async () => {
+                if (isEndingShift) return;
+                isEndingShift = true;
+                endShiftBtn.disabled = true;
+
+                try {
+                    const querySnapshot=await getDocs(trashCollectionRef);
+                    if(querySnapshot.empty){
+                        openModal('message', {message: 'Không có giao dịch nào để báo cáo.'});
+                        return;
+                    }
+                    let totalWeight=0;let securityStaff='';let hskpStaff='';let collector='';let transactionCount=0;
+                    querySnapshot.forEach(doc=>{
+                        const data=doc.data();
+                        totalWeight+=data.weight;
+                        transactionCount++;
+                        if(!securityStaff&&data.securityStaff)securityStaff=data.securityStaff;
+                        if(!hskpStaff&&data.hskpStaff)hskpStaff=data.hskpStaff;
+                        if(!collector&&data.collector)collector=data.collector;
+                    });
+                    const newShiftDocRef=await addDoc(shiftReportsCollectionRef,{date:new Date(),securityStaff:securityStaff,hskpStaff:hskpStaff,collector:collector,totalWeight:totalWeight,transactionCount:transactionCount});
+                    const transactionsSubcollectionRef=collection(db,newShiftDocRef.path,'transactions');
+                    const deletePromises = [];
+                    querySnapshot.forEach(async(doc)=>{
+                        await addDoc(transactionsSubcollectionRef,doc.data());
+                        deletePromises.push(deleteDoc(doc.ref));
+                    });
+                    await Promise.all(deletePromises);
+                    scrapForm.reset();
+                    photoDataInput.value='';
+                    openModal('message', {message: 'Báo cáo ca trực của bạn đã được lưu thành công!'});
+                } catch (error) {
+                    console.error("Error ending shift:", error);
+                    openModal('message', { message: 'Có lỗi xảy ra khi kết thúc ca trực.' });
+                } finally {
+                    isEndingShift = false;
+                    endShiftBtn.disabled = false;
+                }
+            });
+
+            viewReportsBtn.addEventListener('click',()=>{
+                openModal('password', {
+                    onConfirm: () => {
+                        isAdminMode = true;
+                        homeView.classList.add('hidden');
+                        reportsView.classList.remove('hidden');
+                        reportsListSection.classList.remove('hidden');
+                        detailedReportSection.classList.add('hidden');
+                        fetchAndRenderShiftReports();
+                    }
+                });
+            });
+            backToHomeBtn.addEventListener('click',()=>{
+                isAdminMode = false;
+                homeView.classList.remove('hidden');
+                reportsView.classList.add('hidden')
+            });
+            detailedReportBackBtn.addEventListener('click',()=>{
+                reportsListSection.classList.remove('hidden');
+                detailedReportSection.classList.add('hidden');
+            });
+            filterForm.addEventListener('submit',(e)=>{e.preventDefault();fetchAndRenderShiftReports()});
+            
+            exportPdfBtn.addEventListener('click', async () => {
+                if (!currentShiftDataForExport) {
+                    openModal('message', { message: "Không có dữ liệu báo cáo để xuất." });
+                    return;
+                }
+
+                const originalButtonText = exportPdfBtn.textContent;
+                exportPdfBtn.textContent = 'Đang xử lý...';
+                exportPdfBtn.disabled = true;
+
+                try {
+                    const { jsPDF } = window.jspdf;
+                    const pdf = new jsPDF('p', 'mm', 'a4');
+
+                    const renderContainer = document.createElement('div');
+                    renderContainer.style.position = 'fixed';
+                    renderContainer.style.left = '-9999px';
+                    renderContainer.style.width = '700px'; 
+                    renderContainer.className = 'bg-white';
+                    document.body.appendChild(renderContainer);
+                    
+                    const shift = currentShiftDataForExport;
+                    const transactionsSubcollectionRef = collection(db, shiftReportsCollectionRef.path, shift.id, 'transactions');
+                    const querySnapshot = await getDocs(transactionsSubcollectionRef);
+                    const transactions = querySnapshot.docs.map(doc => doc.data());
+
+                    const addPageCanvasToPdf = async (htmlContent) => {
+                        renderContainer.innerHTML = htmlContent;
+                        const canvas = await html2canvas(renderContainer, { scale: 2, useCORS: true });
+                        const imgData = canvas.toDataURL('image/png');
+                        const pageWidth = pdf.internal.pageSize.getWidth();
+                        const pageHeight = pdf.internal.pageSize.getHeight();
+                        pdf.addImage(imgData, 'PNG', 0, 0, pageWidth, pageHeight, undefined, 'FAST');
+                    };
+
+                    const summaryHtml = `
+                        <div class="p-4">
+                            <h3 class="text-base font-bold mb-2 text-center">BÁO CÁO CA TRỰC</h3>
+                            <div class="space-y-0.5 text-xs">
+                                <p><strong>Nhân viên An ninh:</strong> ${shift.securityStaff}</p>
+                                <p><strong>Nhân viên HSKP:</strong> ${shift.hskpStaff}</p>
+                                <p><strong>Nhân viên thu gom:</strong> ${shift.collector}</p>
+                                <p><strong>Ngày giờ:</strong> ${new Date(shift.date.seconds * 1000).toLocaleString('vi-VN')}</p>
+                                <hr class="my-1">
+                                <p><strong>Tổng số phế liệu:</strong> ${shift.totalWeight} kg</p>
+                                <p><strong>Tổng số lần cân:</strong> ${shift.transactionCount}</p>
+                                <ul class="list-disc list-inside space-y-0 mt-1">
+                                    ${Object.entries(transactions.reduce((acc, t) => { acc[t.scrapCode] = (acc[t.scrapCode] || 0) + t.weight; return acc; }, {}))
+                                        .map(([code, totalWeight]) => `<li>${scrapCodeMap.get(code) || code}: ${totalWeight.toFixed(2)} kg</li>`).join('')}
+                                </ul>
+                            </div>
+                            <hr class="my-2 border-t-2 border-gray-300">
+                        </div>`;
+                    
+                    const firstPageTransactionsHtml = transactions.slice(0, 2).map((t, index) => `
+                        <div class="p-2 border-b border-gray-200 mx-2">
+                             <p class="font-bold text-sm mb-1 ml-1">Lần cân ${index + 1}</p>
+                            <div class="flex items-start gap-2">
+                                <img src="${t.photo}" style="width: 96px; height: 96px; object-fit: cover;" class="rounded-md border">
+                                <div class="text-xs flex-grow">
+                                    <p><strong>Mã:</strong> ${t.scrapCode}</p>
+                                    <p><strong>Loại:</strong> ${scrapCodeMap.get(t.scrapCode) || t.type}</p>
+                                    <p><strong>Số cân:</strong> ${t.weight} kg</p>
+                                    <p><strong>Ngày giờ:</strong> ${new Date(t.date.seconds * 1000).toLocaleString('vi-VN')}</p>
+                                </div>
+                            </div>
+                        </div>`
+                    ).join('');
+                    await addPageCanvasToPdf(summaryHtml + firstPageTransactionsHtml);
+
+                    const remainingTransactions = transactions.slice(2);
+                    for (let i = 0; i < remainingTransactions.length; i += 4) {
+                        const chunk = remainingTransactions.slice(i, i + 4);
+                        if (chunk.length > 0) {
+                            pdf.addPage();
+                            const chunkHtml = chunk.map((t, index) => `
+                                <div class="p-2 border-b border-gray-200 mx-2 mt-1">
+                                     <p class="font-bold text-sm mb-1 ml-1">Lần cân ${i + 2 + index + 1}</p>
+                                    <div class="flex items-start gap-2">
+                                        <img src="${t.photo}" style="width: 96px; height: 96px; object-fit: cover;" class="rounded-md border">
+                                        <div class="text-xs flex-grow">
+                                            <p><strong>Mã:</strong> ${t.scrapCode}</p>
+                                            <p><strong>Loại:</strong> ${scrapCodeMap.get(t.scrapCode) || t.type}</p>
+                                            <p><strong>Số cân:</strong> ${t.weight} kg</p>
+                                            <p><strong>Ngày giờ:</strong> ${new Date(t.date.seconds * 1000).toLocaleString('vi-VN')}</p>
+                                        </div>
+                                    </div>
+                                </div>`
+                            ).join('');
+                            await addPageCanvasToPdf(chunkHtml);
+                        }
+                    }
+                    
+                    document.body.removeChild(renderContainer);
+                    const pdfBlob = pdf.output('blob');
+                    const pdfUrl = URL.createObjectURL(pdfBlob);
+                    openModal('pdf', { pdfUrl: pdfUrl });
+
+                } catch (err) {
+                    console.error("Lỗi khi xuất PDF:", err);
+                    openModal('message', { message: "Đã xảy ra lỗi khi tạo file PDF." });
+                } finally {
+                    exportPdfBtn.textContent = originalButtonText;
+                    exportPdfBtn.disabled = false;
+                }
+            });
+        
+            document.getElementById('start-btn').addEventListener('click', async () => {
+                try {
+                    if (!auth.currentUser) {
+                        await signInAnonymously(auth);
+                    }
+                    showView('main-app-view');
+                    startWebcam();
+                    loadScrapData();
+                } catch (e) {
+                    console.error("Authentication flow failed:", e);
+                    openModal('message', { message: "Lỗi kết nối. Không thể khởi tạo phiên làm việc. Vui lòng kiểm tra cài đặt Authentication trên Firebase." });
+                }
+            });
+
+            document.getElementById('back-to-welcome-btn').addEventListener('click', () => {
+                if (video.srcObject) {
+                    video.srcObject.getTracks().forEach(track => track.stop());
+                    video.srcObject = null;
+                }
+                showView('welcome-view');
+            });
+
+            populateScrapDropdowns();
+        });
+    </script>
+</head>
+<body class="bg-gray-100 font-sans antialiased text-gray-800">
+
+    <!-- Welcome View -->
+    <div id="welcome-view" class="view min-h-screen flex items-center justify-center bg-slate-800 p-4">
+        <div class="w-full max-w-md bg-slate-900 text-white p-8 md:p-12 rounded-2xl shadow-2xl text-center animate-fade-in-down">
+            <h1 class="text-4xl md:text-5xl font-bold mb-2">Hệ thống quản lý cân phế liệu</h1>
+            <p class="text-lg text-slate-400 mb-8">Hiệu quả - Chính xác - Minh bạch</p>
+            <div class="my-10 flex justify-center"><div class="bg-green-500 w-24 h-24 rounded-full flex items-center justify-center animate-pulse-slow"><svg class="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg></div></div>
+            <button id="start-btn" class="w-full bg-white text-slate-900 font-bold py-4 px-8 rounded-full shadow-lg hover:bg-gray-200 transition duration-300 transform hover:scale-105 text-lg">Bắt đầu</button>
+        </div>
+    </div>
+
+    <!-- Main App View -->
+    <div id="main-app-view" class="view hidden">
+        <div class="container mx-auto p-4 md:p-8">
+            <div class="bg-white shadow-lg rounded-lg p-6 md:p-8">
+                <div class="flex flex-col md:flex-row justify-center items-center mb-6 relative">
+                    <button id="back-to-welcome-btn" class="absolute top-0 left-0 p-2 text-gray-400 hover:text-indigo-600 transition" title="Quay lại màn hình chào mừng">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                           <path stroke-linecap="round" stroke-linejoin="round" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+                        </svg>
+                    </button>
+                    <div>
+                        <h1 class="text-3xl md:text-4xl font-extrabold text-gray-900 text-center">
+                            Quản lý Cân Phế Liệu
+                        </h1>
+                    </div>
+                </div>
+
+                <!-- App Content (Home and Reports) -->
+                <div id="home-view-main">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                         <div class="bg-gray-50 p-6 rounded-xl shadow-inner">
+                            <form id="scrap-form" class="space-y-4">
+                                <div><label for="security-staff-name" class="block text-sm font-medium text-gray-700">Tên Nhân viên An ninh</label><input type="text" id="security-staff-name" name="security-staff-name" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2" required></div>
+                                <div><label for="hskp-staff-name" class="block text-sm font-medium text-gray-700">Tên Nhân viên HSKP</label><input type="text" id="hskp-staff-name" name="hskp-staff-name" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2" required></div>
+                                <div><label for="collector-name" class="block text-sm font-medium text-gray-700">Tên Nhân viên Thu gom phế liệu</label><input type="text" id="collector-name" name="collector-name" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2" required></div>
+                                <div><label for="scrap-code-select" class="block text-sm font-medium text-gray-700">Mã Phế Liệu</label><select id="scrap-code-select" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2" required><option value="" disabled selected>Chọn mã phế liệu</option></select></div>
+                                <div><label for="weight" class="block text-sm font-medium text-gray-700">Số Cân (kg)</label><input type="number" id="weight" name="weight" step="0.01" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2" required></div>
+                                <div class="space-y-2"><label class="block text-sm font-medium text-gray-700">Chụp ảnh Phế Liệu</label><div class="relative max-w-sm mx-auto rounded-md shadow-sm overflow-hidden"><video id="video" class="w-full h-auto rounded-md" autoplay playsinline></video><canvas id="canvas" class="hidden"></canvas><input type="hidden" id="photo-data" name="photo-data"><button id="capture-btn" class="absolute bottom-2 left-1/2 transform -translate-x-1/2 p-2 rounded-full bg-indigo-600 text-white shadow-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.805-1.207a2 2 0 011.664-.89h.93a2 2 0 012 2v.946l-1-.73-1-.73-1-.73L10.3 3.6A2 2 0 008.636 2H7.706a2 2 0 00-2 2v.946L3 7v2zM15 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.805-1.207a2 2 0 011.664-.89h.93a2 2 0 012 2v.946l-1 .73-1 .73-1 .73L15.7 10.4A2 2 0 0017.364 12H18.294a2 2 0 002-2v-.946L21 7v2zM3 15a2 2 0 012-2h14a2 2 0 012 2v2a2 2 0 01-2 2H5a2 2 0 01-2-2v-2z"></path></svg></button></div></div>
+                                <button type="submit" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out">Thêm Giao Dịch</button>
+                            </form>
+                            <div class="mt-4 grid grid-cols-1 gap-2"><button id="end-shift-btn" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition duration-150 ease-in-out">Lưu và Kết thúc ca trực</button><button id="view-reports-btn" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-gray-500 hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-400 transition duration-150 ease-in-out">Xem Báo Cáo</button></div>
+                        </div>
+                        <div id="transaction-table-div" class="bg-white shadow-lg rounded-lg p-6 md:p-8 mt-8 md:mt-0 overflow-x-auto"><h2 class="text-xl font-bold mb-4">Các Giao Dịch Gần Đây</h2><table class="min-w-full divide-y divide-gray-200"><thead class="bg-gray-200"><tr><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Loại Phế Liệu</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Số Cân</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Tên NV An ninh</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Tên NV HSKP</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Tên NV Thu gom</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Ngày/Giờ</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Ảnh</th><th scope="col" class="relative px-6 py-3"><span class="sr-only">Xóa</span></th></tr></thead><tbody id="scrap-table-body" class="bg-white divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
+                <div id="reports-view-main" class="hidden">
+                    <div class="flex justify-between items-center mb-4">
+                        <button id="back-to-home-btn" class="px-4 py-2 bg-gray-500 text-white rounded-full hover:bg-gray-600 transition">&larr; Quay lại</button>
+                        <h2 class="text-2xl font-bold text-center flex-grow">Báo cáo Lịch sử</h2>
+                    </div>
+                    <div class="bg-gray-50 p-6 rounded-xl shadow-inner mb-6"><h3 class="text-lg font-semibold mb-2">Lọc Báo Cáo</h3><form id="filter-form" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4"><div><label for="filter-security-staff" class="block text-sm font-medium text-gray-700">Tên Nhân viên An ninh</label><input type="text" id="filter-security-staff" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2"></div><div><label for="filter-scrap-code" class="block text-sm font-medium text-gray-700">Mã Phế Liệu</label><select id="filter-scrap-code" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2"><option value="">Tất cả</option></select></div><div><label for="filter-start-date" class="block text-sm font-medium text-gray-700">Từ ngày</label><input type="date" id="filter-start-date" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2"></div><div><label for="filter-end-date" class="block text-sm font-medium text-gray-700">Đến ngày</label><input type="date" id="filter-end-date" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2"></div><div class="md-col-span-4 flex items-end"><button type="submit" class="w-full py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 transition">Lọc</button></div></form></div>
+                    <div id="reports-list-section"><h3 class="text-xl font-bold mb-4">Danh sách các ca trực</h3><div class="bg-white shadow-lg rounded-lg p-6 md:p-8 mt-8 overflow-x-auto"><table class="min-w-full divide-y divide-gray-200"><thead class="bg-gray-200"><tr><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Ngày/Giờ</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Tên NV An ninh</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Tổng Số Cân</th><th scope="col" class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Số lượng giao dịch</th><th scope="col" class="relative px-6 py-3"><span class="sr-only">Xóa</span></th></tr></thead><tbody id="reports-table-body" class="bg-white divide-y divide-gray-200"></tbody></table></div></div>
+                    <div id="detailed-report-section" class="hidden mt-8">
+                        <div class="flex items-center mb-4">
+                            <button id="detailed-report-back-btn" class="px-4 py-2 bg-gray-500 text-white rounded-full hover:bg-gray-600 transition">&larr; Quay lại danh sách</button>
+                            <button id="export-pdf-btn" class="ml-auto px-4 py-2 bg-green-600 text-white rounded-full hover:bg-green-700 transition">Xuất PDF / Lưu</button>
+                        </div>
+                        <div id="detailed-report-content" class="bg-white shadow-lg rounded-lg p-6 md:p-8 space-y-4"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Global Modal -->
+    <div id="modal" class="hidden fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+        <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+            <div class="mt-3 text-center">
+                <h3 class="text-lg leading-6 font-medium text-gray-900">Thông báo</h3>
+                <div class="mt-2 px-7 py-3">
+                    <p id="modal-message" class="text-sm text-gray-500"></p>
+                </div>
+                <div class="items-center px-4 py-3">
+                    <button id="close-modal" class="px-4 py-2 bg-indigo-600 text-white text-base font-medium rounded-md w-full shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500">OK</button>
+                    <div id="confirm-buttons" class="hidden flex gap-2">
+                         <button id="modal-cancel-btn" class="px-4 py-2 bg-gray-200 text-gray-800 text-base font-medium rounded-md w-full shadow-sm hover:bg-gray-300 focus:outline-none">Hủy</button>
+                         <button id="modal-confirm-btn" class="px-4 py-2 bg-red-600 text-white text-base font-medium rounded-md w-full shadow-sm hover:bg-red-700 focus:outline-none">Xóa</button>
+                    </div>
+                   <div id="password-prompt-buttons" class="hidden flex flex-col gap-2">
+                        <input type="password" id="modal-password-input" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2" placeholder="Nhập mật khẩu quản lý">
+                        <div class="flex gap-2 mt-2">
+                            <button id="modal-password-cancel-btn" class="px-4 py-2 bg-gray-200 text-gray-800 text-base font-medium rounded-md w-full shadow-sm hover:bg-gray-300 focus:outline-none">Hủy</button>
+                            <button id="modal-password-confirm-btn" class="px-4 py-2 bg-indigo-600 text-white text-base font-medium rounded-md w-full shadow-sm hover:bg-indigo-700 focus:outline-none">Xác nhận</button>
+                        </div>
+                    </div>
+                     <div id="pdf-ready-buttons" class="hidden flex flex-col gap-2">
+                        <a id="modal-open-pdf-link" target="_blank" class="block px-4 py-2 bg-blue-600 text-white text-base font-medium rounded-md w-full shadow-sm hover:bg-blue-700 focus:outline-none text-center">Mở PDF để Lưu/Tải về</a>
+                        <button id="modal-pdf-cancel-btn" class="px-4 py-2 bg-gray-200 text-gray-800 text-base font-medium rounded-md w-full shadow-sm hover:bg-gray-300 focus:outline-none">Hủy</button>
+                   </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+
